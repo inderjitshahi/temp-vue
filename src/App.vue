@@ -83,7 +83,9 @@ onMounted(() => {
   recognition = new SpeechRecognition();
   recognition.continuous = true;
   recognition.interimResults = true;
-  recognition.lang = "en-US";
+  //recognition.lang = "en-US";
+  // recognition.lang = "kn-IN";
+  recognition.lang = "hi-IN";
 
   recognition.onstart = () => {
     isListening.value = true;
