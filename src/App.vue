@@ -1,250 +1,85 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from "vue";
+import { ref, onMounted } from "vue";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
+import { VRMLoaderPlugin, VRMHumanBoneName } from "@pixiv/three-vrm";
 
-//------------------------------------------------- State & Refs -------------------------------------------------//
+const container = ref(null);
 
-// for speech recognition
-const isListening = ref(false);
-const interimTranscript = ref("");
-const finalTranscript = ref("");
-let recognition = null;
+let currentVrm = null;
+const clock = new THREE.Clock();
 
-//tts
-const text = ref("Hello, please introduce yourself.");
-const voices = ref([]);
-const selectedVoiceIndex = ref(0);
-let synth = window.speechSynthesis;
-// ---------------------------------------------- Methods ----------------------------------------------//
-function startListening() {
-  if (!recognition) return;
-  interimTranscript.value = "";
-  finalTranscript.value = "";
-  recognition.start();
-}
-
-function stopListening() {
-  if (!recognition) return;
-  recognition.stop();
-}
-
-function sendToBackend() {
-  console.log("Send this text to backend:", finalTranscript.value);
-
-  // Example for future Socket.io
-  // socket.emit("candidate_answer", finalTranscript.value)
-
-  alert("Transcript sent! Check console.");
-}
-
-//------------------------------------------- TTS --------------------------------------------------//
-function loadVoices() {
-  voices.value = synth.getVoices();
-}
-
-function speak() {
-  if (!text.value) return;
-
-  // Stop any current speech
-  synth.cancel();
-
-  const utterance = new SpeechSynthesisUtterance(text.value);
-
-  const selectedVoice = voices.value[selectedVoiceIndex.value];
-  if (selectedVoice) {
-    utterance.voice = selectedVoice;
-  }
-
-  utterance.rate = 1; // speed (0.5 - 2)
-  utterance.pitch = 1; // tone (0 - 2)
-  utterance.volume = 1; // volume (0 - 1)
-
-  synth.speak(utterance);
-}
-
-function stop() {
-  synth.cancel();
-}
-
-// ---------------------------------------------- Lifecycle Hooks ----------------------------------------------//
 onMounted(() => {
-  // Initialize Speech Recognition
-  const SpeechRecognition =
-    window.SpeechRecognition || window.webkitSpeechRecognition;
+  const scene = new THREE.Scene();
 
-  if (!SpeechRecognition) {
-    alert("Web Speech API not supported in this browser (use Chrome).");
-    return;
-  }
-  console.log(
-    "SpeechRecognition supported, initializing...",
-    SpeechRecognition,
+  const camera = new THREE.PerspectiveCamera(
+    35,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    1000,
   );
 
-  recognition = new SpeechRecognition();
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  //recognition.lang = "en-US";
-  // recognition.lang = "kn-IN";
-  recognition.lang = "hi-IN";
+  camera.position.set(0, 1.4, 2);
 
-  recognition.onstart = () => {
-    isListening.value = true;
-  };
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
 
-  recognition.onend = () => {
-    isListening.value = false;
-  };
+  container.value.appendChild(renderer.domElement);
 
-  recognition.onerror = (event) => {
-    console.error("Speech error:", event.error);
-  };
+  scene.add(new THREE.DirectionalLight(0xffffff, 1));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 
-  recognition.onresult = (event) => {
-    let interim = "";
-    let final = finalTranscript.value;
+  const loader = new GLTFLoader();
+  loader.register((parser) => new VRMLoaderPlugin(parser));
 
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const transcript = event.results[i][0].transcript;
+  loader.load("/models/Zoey.vrm", (gltf) => {
+    currentVrm = gltf.userData.vrm;
 
-      if (event.results[i].isFinal) {
-        final += transcript + " ";
-      } else {
-        interim += transcript;
-      }
+    currentVrm.scene.rotation.y = 2 * Math.PI;
+
+    scene.add(currentVrm.scene);
+  });
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const t = clock.getElapsedTime();
+    const delta = clock.getDelta();
+
+    if (currentVrm) {
+      // -------- Speaking animation --------
+      const mouth = Math.abs(Math.sin(t * 6));
+      currentVrm.expressionManager.setValue("aa", mouth);
+
+      // -------- Blinking animation --------
+      const blink = Math.pow(Math.sin(t * 1.5), 20);
+      currentVrm.expressionManager.setValue("blink", blink);
+
+      // ------------- Arms -------------------------
+      const rightArm = currentVrm.humanoid.getNormalizedBoneNode(
+        VRMHumanBoneName.RightUpperArm,
+      );
+
+      const leftArm = currentVrm.humanoid.getNormalizedBoneNode(
+        VRMHumanBoneName.LeftUpperArm,
+      );
+
+      rightArm.rotation.z = 1.3;
+
+      leftArm.rotation.z = -1.3;
+
+      currentVrm.update(delta);
     }
 
-    finalTranscript.value = final;
-    interimTranscript.value = interim;
-  };
+    renderer.render(scene, camera);
+  }
 
-  //tts
-  loadVoices();
-
-  // Voices load asynchronously in some browsers
-  speechSynthesis.onvoiceschanged = loadVoices;
-});
-
-onBeforeUnmount(() => {
-  if (recognition) recognition.stop();
+  animate();
 });
 </script>
 
 <template>
-  <!------------------------- Transcribe ----------------->
-  <div class="w-full max-w-xl mx-auto mt-10 border rounded-lg p-6">
-    <h2 class="text-center text-xl">AI Interview - Speech Input</h2>
-
-    <div class="status">
-      Status:
-      <span :class="{ active: isListening }">
-        {{ isListening ? "Listening..." : "Idle" }}
-      </span>
-    </div>
-
-    <div class="transcript-box">
-      <h4>Live Transcript</h4>
-      <p>{{ interimTranscript }}</p>
-    </div>
-
-    <div class="transcript-box final">
-      <h4>Final Transcript</h4>
-      <p>{{ finalTranscript }}</p>
-    </div>
-
-    <div class="buttons">
-      <button
-        @click="startListening"
-        :disabled="isListening"
-        class="rounded px-3 py-1 border cursor-pointer hover:bg-gray-100 hover:scale-95"
-      >
-        Start Speaking
-      </button>
-
-      <button
-        @click="stopListening"
-        :disabled="!isListening"
-        class="rounded px-3 py-1 border cursor-pointer hover:bg-gray-100 hover:scale-95"
-      >
-        Stop
-      </button>
-    </div>
-  </div>
-
-  <!-- TTS Controls -->
-  <div
-    class="w-full max-w-xl mx-auto mt-10 border rounded-lg p-6 flex flex-col gap-4"
-  >
-    <h2 class="text-center text-xl">Text to Speech Demo</h2>
-
-    <textarea
-      class="border w-full rounded p-3"
-      v-model="text"
-      placeholder="Enter text to speak"
-      rows="4"
-    ></textarea>
-    <p class="-mt-4 text-sm">Enter any text above to hear it spoken</p>
-
-    <div class="flex flex-row gap-6">
-      <button
-        @click="speak"
-        class="rounded px-3 py-1 border cursor-pointer hover:bg-gray-100 hover:scale-95"
-      >
-        Speak
-      </button>
-      <button
-        @click="stop"
-        class="rounded px-3 py-1 border cursor-pointer hover:bg-gray-100 hover:scale-95"
-      >
-        Stop
-      </button>
-    </div>
-
-    <div class="flex gap-4">
-      <label>Voice:</label>
-      <select v-model="selectedVoiceIndex" class="cursor-pointer">
-        <option v-for="(voice, index) in voices" :key="index" :value="index">
-          {{ voice.name }} ({{ voice.lang }})
-        </option>
-      </select>
-    </div>
-  </div>
+  <!------------------------- VRM Model ----------------->
+  <div ref="container" class="h-[100vh] w-full"></div>
 </template>
-
-<style>
-.editor-content * {
-  all: revert;
-}
-
-.container {
-  max-width: 600px;
-  margin: 40px auto;
-  font-family: Arial, sans-serif;
-}
-
-.status {
-  margin-bottom: 10px;
-}
-
-.status .active {
-  color: green;
-  font-weight: bold;
-}
-
-.transcript-box {
-  border: 1px solid #ccc;
-  padding: 10px;
-  min-height: 60px;
-  margin-bottom: 10px;
-  background: #f9f9f9;
-}
-
-.transcript-box.final {
-  background: #eef7ff;
-}
-
-.buttons button {
-  margin-right: 10px;
-  padding: 8px 12px;
-  cursor: pointer;
-}
-</style>
+<style></style>
